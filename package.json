@@ -1,7 +1,7 @@
 {
   "name": "resilient-ai-worker-kit",
-  "version": "1.0.0",
-  "description": "Production-ready resilient AI worker pipeline with Redis, BullMQ, multi-model failover, and token-budget kill switches.",
+  "version": "1.1.0",
+  "description": "Prototype Node.js/TypeScript starter with Redis, BullMQ, sequential provider failover, and atomic token-budget reservation.",
   "main": "dist/index.js",
   "scripts": {
     "build": "tsc",

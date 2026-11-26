@@ -109,4 +109,42 @@ describe("BudgetManager", () => {
     expect(status.allowed).toBe(false);
     expect(status.reason).toContain("Daily token limit breached");
   });
+
+  it("reserves capacity before a provider call and blocks the next over-budget request", async () => {
+    const mockRedis = new InMemoryRedisMock();
+    const manager = new BudgetManager(mockRedis as unknown as Redis);
+
+    await manager.recordUsage(config.MAX_DAILY_TOKEN_BUDGET - 5_000);
+
+    const first = await manager.reserve(3_000);
+    expect(first.allowed).toBe(true);
+    expect(first.reservedTokens).toBe(3_000);
+
+    const second = await manager.reserve(3_000);
+    expect(second.allowed).toBe(false);
+    expect(second.reason).toContain("Daily token limit breached");
+  });
+
+  it("settles a reservation down to the provider-reported token count", async () => {
+    const mockRedis = new InMemoryRedisMock();
+    const manager = new BudgetManager(mockRedis as unknown as Redis);
+
+    const reservation = await manager.reserve(5_000);
+    expect(reservation.allowed).toBe(true);
+
+    const finalUsage = await manager.settle(reservation, 1_200);
+    expect(finalUsage).toBe(1_200);
+
+    const todayKey = `ai_budget:daily:${new Date().toISOString().split("T")[0]}`;
+    expect(await mockRedis.get(todayKey)).toBe("1200");
+  });
+
+  it("rejects a reservation above the single-request token ceiling", async () => {
+    const mockRedis = new InMemoryRedisMock();
+    const manager = new BudgetManager(mockRedis as unknown as Redis);
+
+    const reservation = await manager.reserve(config.MAX_REQUEST_TOKEN_LIMIT + 1);
+    expect(reservation.allowed).toBe(false);
+    expect(reservation.reason).toContain("exceed max single-request threshold");
+  });
 });

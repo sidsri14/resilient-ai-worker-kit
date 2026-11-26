@@ -15,19 +15,24 @@ export function createResilientWorker(
     async (job: Job<ModelRequest>) => {
       const estimatedTokens = Math.ceil((job.data.prompt?.length || 0) / 4) + (job.data.maxTokens || 500);
 
-      // 1. Budget kill switch pre-check
-      const budgetStatus = await budgetManager.canExecute(estimatedTokens);
-      if (!budgetStatus.allowed) {
-        throw new Error(`[BUDGET_KILL_SWITCH] Job rejected: ${budgetStatus.reason}`);
+      // 1. Atomically reserve estimated capacity before any provider call.
+      const reservation = await budgetManager.reserve(estimatedTokens);
+      if (!reservation.allowed) {
+        throw new Error(`[BUDGET_KILL_SWITCH] Job rejected: ${reservation.reason}`);
       }
 
-      // 2. Execute with multi-provider failover
-      const response = await router.executeWithFailover(job.data);
+      try {
+        // 2. Execute with multi-provider failover.
+        const response = await router.executeWithFailover(job.data);
 
-      // 3. Record actual token spend
-      await budgetManager.recordUsage(response.tokensUsed);
-
-      return response;
+        // 3. Replace the estimate with the provider-reported token count.
+        await budgetManager.settle(reservation, response.tokensUsed);
+        return response;
+      } catch (err) {
+        // Release the reservation when no provider completed the request.
+        await budgetManager.settle(reservation, 0);
+        throw err;
+      }
     },
     {
       connection: {
